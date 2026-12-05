@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/go-github/v43/github"
+	"github.com/google/go-github/v93/github"
 	"golang.org/x/oauth2"
 )
 
@@ -19,14 +19,14 @@ import (
 // response into github.Issue, which fails against Forgejo because its issue
 // response embeds "repository.owner" as a plain string rather than a User object.
 func patchIssueState(ctx context.Context, client *github.Client, owner, repo string, number int, state string) error {
-	req, err := client.NewRequest("PATCH",
+	req, err := client.NewRequest(ctx, "PATCH",
 		fmt.Sprintf("repos/%s/%s/issues/%d", owner, repo, number),
-		&github.IssueRequest{State: &state},
+		github.UpdateIssueRequest{State: &state},
 	)
 	if err != nil {
 		return err
 	}
-	_, err = client.Do(ctx, req, nil)
+	_, err = client.Do(req, nil)
 	return err
 }
 
@@ -35,8 +35,8 @@ func handleInterrupt(ctx context.Context, client *github.Client, apprv *approval
 	closeComment := "Workflow cancelled, closing issue."
 
 	fmt.Println(closeComment)
-	_, _, err := client.Issues.CreateComment(ctx, apprv.targetRepoOwner, apprv.targetRepoName, apprv.approvalIssueNumber, &github.IssueComment{
-		Body: &closeComment,
+	_, _, err := client.Issues.CreateComment(ctx, apprv.targetRepoOwner, apprv.targetRepoName, apprv.approvalIssueNumber, github.IssueCommentRequest{
+		Body: closeComment,
 	})
 	if err != nil {
 		fmt.Printf("error commenting on issue: %v\n", err)
@@ -93,8 +93,8 @@ func newCommentLoopChannel(ctx context.Context, apprv *approvalEnvironment, poll
 			case approvalStatusApproved:
 				newState := "closed"
 				closeComment := fmt.Sprintf("The required number of approvals (%d) has been met; continuing workflow and closing this issue.", apprv.minimumApprovals)
-				_, _, err := client.Issues.CreateComment(ctx, apprv.targetRepoOwner, apprv.targetRepoName, apprv.approvalIssueNumber, &github.IssueComment{
-					Body: &closeComment,
+				_, _, err := client.Issues.CreateComment(ctx, apprv.targetRepoOwner, apprv.targetRepoName, apprv.approvalIssueNumber, github.IssueCommentRequest{
+					Body: closeComment,
 				})
 				if err != nil {
 					fmt.Printf("error commenting on issue: %v\n", err)
@@ -122,8 +122,8 @@ func newCommentLoopChannel(ctx context.Context, apprv *approvalEnvironment, poll
 				}
 				closeComment += " workflow."
 
-				_, _, err := client.Issues.CreateComment(ctx, apprv.targetRepoOwner, apprv.targetRepoName, apprv.approvalIssueNumber, &github.IssueComment{
-					Body: &closeComment,
+				_, _, err := client.Issues.CreateComment(ctx, apprv.targetRepoOwner, apprv.targetRepoName, apprv.approvalIssueNumber, github.IssueCommentRequest{
+					Body: closeComment,
 				})
 				if err != nil {
 					fmt.Printf("error commenting on issue: %v\n", err)
@@ -185,7 +185,7 @@ func newCommentLoopChannel(ctx context.Context, apprv *approvalEnvironment, poll
 							apprv.targetRepoOwner,
 							apprv.targetRepoName,
 							apprv.approvalIssueNumber,
-							&github.IssueComment{Body: &denyComment},
+							github.IssueCommentRequest{Body: denyComment},
 						)
 						if err != nil {
 							fmt.Printf("error commenting on closed issue: %v\n", err)
@@ -214,13 +214,13 @@ func newGithubClient(ctx context.Context) (*github.Client, error) {
 	apiUrl, apiUrlPresent := os.LookupEnv("GITHUB_API_URL")
 
 	if !serverUrlPresent && !apiUrlPresent {
-		return github.NewClient(tc), nil
+		return github.NewClient(github.WithHTTPClient(tc))
 	}
 
 	if !apiUrlPresent {
 		// Only GITHUB_SERVER_URL is set; assume GitHub Enterprise with the
 		// default /api/v3 path and let NewEnterpriseClient append it.
-		return github.NewEnterpriseClient(serverUrl, serverUrl, tc)
+		return github.NewClient(github.WithHTTPClient(tc), github.WithEnterpriseURLs(serverUrl, serverUrl))
 	}
 
 	// GITHUB_API_URL is set. github.NewEnterpriseClient appends "/api/v3/" to
@@ -230,13 +230,10 @@ func newGithubClient(ctx context.Context) (*github.Client, error) {
 	if !strings.HasSuffix(apiUrl, "/") {
 		apiUrl += "/"
 	}
-	baseURL, err := url.Parse(apiUrl)
-	if err != nil {
+	if _, err := url.Parse(apiUrl); err != nil {
 		return nil, fmt.Errorf("invalid GITHUB_API_URL %q: %w", apiUrl, err)
 	}
-	client := github.NewClient(tc)
-	client.BaseURL = baseURL
-	return client, nil
+	return github.NewClient(github.WithHTTPClient(tc), github.WithURLs(&apiUrl, nil))
 }
 
 func validateInput() error {
