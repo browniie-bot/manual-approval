@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-github/v43/github"
+	"github.com/google/go-github/v93/github"
 )
 
 func TestApprovalFromCommentsAllowCommentReasons(t *testing.T) {
@@ -95,8 +95,8 @@ func TestCommentLoopAllowCommentReasons(t *testing.T) {
 						closingComments++
 						response = &github.IssueComment{}
 					case r.Method == http.MethodPatch && r.URL.Path == "/repos/owner/repo/issues/1":
-						var issue github.IssueRequest
-						if err := json.NewDecoder(r.Body).Decode(&issue); err != nil || issue.GetState() != "closed" {
+						var issue github.UpdateIssueRequest
+						if err := json.NewDecoder(r.Body).Decode(&issue); err != nil || issue.State == nil || *issue.State != "closed" {
 							t.Errorf("got close request %v, error %v", issue, err)
 						}
 						closes++
@@ -111,12 +111,14 @@ func TestCommentLoopAllowCommentReasons(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				client := github.NewClient(server.Client())
 				baseURL, err := url.Parse(server.URL + "/")
 				if err != nil {
 					t.Fatal(err)
 				}
-				client.BaseURL = baseURL
+				client, err := github.NewClient(github.WithHTTPClient(server.Client()), github.WithURLs(new(baseURL.String()), nil))
+				if err != nil {
+					t.Fatal(err)
+				}
 				apprv := &approvalEnvironment{
 					client: client, targetRepoOwner: "owner", targetRepoName: "repo", approvalIssueNumber: 1,
 					issueApprovers: []string{"login1"}, minimumApprovals: 1,
@@ -741,9 +743,12 @@ func TestApprovalIssueBodyComments(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client := github.NewClient(server.Client())
 	var err error
-	client.BaseURL, err = url.Parse(server.URL + "/")
+	baseURL, err := url.Parse(server.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := github.NewClient(github.WithHTTPClient(server.Client()), github.WithURLs(new(baseURL.String()), nil))
 	if err != nil {
 		t.Fatal(err)
 	}
